@@ -57,6 +57,16 @@ resource "aws_secretsmanager_secret_version" "origin_verify" {
   secret_string = random_password.origin_verify.result
 }
 
+# 네이버 로그인 인가 코드 교환용 client id/secret. 값은 Terraform에 넣지 않고 사용자가 직접 설정한다(Apple 시크릿과 같은 방식).
+# 값이 비어 있으면 서버는 코드 로그인을 설정 오류로 거부하고, 구버전 앱의 access token 방식은 그대로 동작한다
+resource "aws_secretsmanager_secret" "naver_client_id" {
+  name = "${var.project}/naver-client-id"
+}
+
+resource "aws_secretsmanager_secret" "naver_client_secret" {
+  name = "${var.project}/naver-client-secret"
+}
+
 # DB 덤프 보관용 버킷 (일 단위 백업, 30일 후 삭제)
 resource "aws_s3_bucket" "db_backup" {
   bucket = "${var.project}-db-backup"
@@ -145,8 +155,8 @@ resource "aws_iam_role_policy" "app" {
           aws_secretsmanager_secret.apple_private_key.arn,
           aws_secretsmanager_secret.app_db_password.arn,
           aws_secretsmanager_secret.origin_verify.arn,
-          # 이전(마이그레이션) 중 RDS 덤프용. 이전이 끝나면 이 줄과 아래 SG 규칙을 함께 제거한다
-          aws_db_instance.main.master_user_secret[0].secret_arn,
+          aws_secretsmanager_secret.naver_client_id.arn,
+          aws_secretsmanager_secret.naver_client_secret.arn,
         ]
       },
       {
@@ -170,7 +180,8 @@ resource "aws_iam_instance_profile" "app" {
 
 resource "aws_instance" "app" {
   ami                    = data.aws_ami.app.id
-  instance_type          = "t4g.medium"
+  # 실사용 메모리 약 0.9GB(2026-12-08 측정)라 2GB로 충분하다. 바꿀 때 stop/start로 1~2분 중단된다
+  instance_type          = "t4g.small"
   subnet_id              = aws_subnet.public[0].id
   vpc_security_group_ids = [aws_security_group.app.id]
   iam_instance_profile   = aws_iam_instance_profile.app.name
@@ -215,13 +226,14 @@ resource "aws_eip" "app" {
   tags     = { Name = "${var.project}-app-eip" }
 }
 
-# [임시] 이전 중 EC2에서 RDS로 덤프를 뜨기 위한 인바운드 규칙. RDS 삭제 시 함께 제거한다
-resource "aws_security_group_rule" "rds_from_app" {
-  type                     = "ingress"
-  from_port                = 5432
-  to_port                  = 5432
-  protocol                 = "tcp"
-  security_group_id        = aws_security_group.rds.id
-  source_security_group_id = aws_security_group.app.id
-  description              = "temporary: migration dump from app EC2"
+
+# CloudFront origin-facing 접두사 목록. 서버 보안 그룹이 80 포트를 CloudFront에서만 받도록 쓴다
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+# CloudFront가 origin 요청마다 붙이는 비밀 헤더 값. 서버의 nginx가 이 값을 검증해 직접 접근을 막는다
+resource "random_password" "origin_verify" {
+  length  = 40
+  special = false
 }
