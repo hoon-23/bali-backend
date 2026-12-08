@@ -32,9 +32,9 @@ fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
 
 docker rm -f "bali-api-$NEW" >/dev/null 2>&1 || true
-# 힙 상한과 컨테이너 메모리 상한: 4GB 인스턴스에서 JVM 2개가 동시에 떠도 버티도록 제한한다
+# 힙 상한과 컨테이너 메모리 상한: 2GB 인스턴스(+스왑 2GB)에서 배포 중 JVM 2개와 배치가 겹쳐도 버티도록 제한한다
 docker run -d --name "bali-api-$NEW" --network bali --restart unless-stopped \
-  --memory 1g --env-file .env -e JAVA_TOOL_OPTIONS="-Xmx768m" \
+  --memory 768m --env-file .env -e JAVA_TOOL_OPTIONS="-Xmx512m" \
   -p "127.0.0.1:$NEW_PORT:8080" "$IMAGE" >/dev/null
 
 # 기동에 65~75초가 걸리므로 최대 180초까지 기다린다
