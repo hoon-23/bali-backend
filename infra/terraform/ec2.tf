@@ -160,6 +160,12 @@ resource "aws_iam_role_policy" "app" {
         ]
       },
       {
+        # Parameter Store 값 읽기. aws/ssm 관리형 키는 SSM 경유 복호화를 허용하므로 kms 권한은 따로 필요 없다
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter${local.ssm_prefix}/*"
+      },
+      {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject", "s3:ListBucket"]
         Resource = [aws_s3_bucket.db_backup.arn, "${aws_s3_bucket.db_backup.arn}/*"]
@@ -179,7 +185,7 @@ resource "aws_iam_instance_profile" "app" {
 }
 
 resource "aws_instance" "app" {
-  ami                    = data.aws_ami.app.id
+  ami = data.aws_ami.app.id
   # 실사용 메모리 약 0.9GB(2026-12-08 측정)라 2GB로 충분하다. 바꿀 때 stop/start로 1~2분 중단된다
   instance_type          = "t4g.small"
   subnet_id              = aws_subnet.public[0].id
