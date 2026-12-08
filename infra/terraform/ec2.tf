@@ -180,7 +180,8 @@ resource "aws_iam_instance_profile" "app" {
 
 resource "aws_instance" "app" {
   ami                    = data.aws_ami.app.id
-  instance_type          = "t4g.medium"
+  # 실사용 메모리 약 0.9GB(2026-12-08 측정)라 2GB로 충분하다. 바꿀 때 stop/start로 1~2분 중단된다
+  instance_type          = "t4g.small"
   subnet_id              = aws_subnet.public[0].id
   vpc_security_group_ids = [aws_security_group.app.id]
   iam_instance_profile   = aws_iam_instance_profile.app.name
