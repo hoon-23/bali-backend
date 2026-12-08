@@ -18,6 +18,7 @@
 | 0008 | [레벨·경험치는 저장하지 않고 조회 때 계산](./0008-level-xp-computed-on-read.md) | 채택됨 | 2026-10-02 |
 | 0009 | [Spring Batch를 쓰지 않고 순수 Kotlin 러너로 배치 구현](./0009-plain-kotlin-batch-runner.md) | 채택됨 | 2026-08-07 |
 | 0010 | [인사이트는 통계와 규칙 기반으로 만들고 LLM을 쓰지 않음](./0010-stats-and-rules-insight-without-llm.md) | 채택됨 | 2026-08-07 (자연어 질의 API 폐기: 2026-09-10) |
+| 0011 | [앱 설정 값은 Secrets Manager 대신 SSM Parameter Store에 보관](./0011-ssm-parameter-store-over-secrets-manager.md) | 채택됨 | 2026-12-08 |
 
 ## 작성 규칙
 
