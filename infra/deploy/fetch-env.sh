@@ -1,9 +1,9 @@
 #!/bin/bash
-# Secrets Manager에서 값을 읽어 /opt/bali/.env 와 nginx 헤더 검증 파일을 만들고 ECR에 로그인한다.
+# Parameter Store(SecureString)에서 값을 읽어 /opt/bali/.env 와 nginx 헤더 검증 파일을 만들고 ECR에 로그인한다.
 set -euo pipefail
 REGION=ap-northeast-2
 P=bali-dev
-sec() { aws secretsmanager get-secret-value --region $REGION --secret-id "$P/$1" --query SecretString --output text; }
+sec() { aws ssm get-parameter --region $REGION --name "/$P/$1" --with-decryption --query Parameter.Value --output text; }
 # 아직 값이 설정되지 않았을 수 있는 선택 시크릿(예: 네이버 코드 로그인)은 없으면 빈 값으로 둔다
 sec_opt() { sec "$1" 2>/dev/null || true; }
 
