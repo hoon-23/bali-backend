@@ -57,6 +57,8 @@ class SecurityConfig(
                 authorize("/api/v1/auth/login", permitAll)
                 authorize("/api/v1/auth/refresh", permitAll)
                 authorize("/api/v1/auth/logout", permitAll)
+                // 네이버가 브라우저로 돌려보내는 콜백이라 인증 헤더가 없다
+                authorize("/api/v1/auth/naver/callback", permitAll)
                 // 개인정보처리방침은 로그인 전 화면(로그인/프로필 탭)에서도 조회 가능해야 하므로 공개
                 authorize("/api/v1/legal/privacy-policy", permitAll)
                 // App Store Connect 등록용 HTML 버전도 로그인 없이 브라우저로 열려야 한다
