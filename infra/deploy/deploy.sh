@@ -51,7 +51,12 @@ fi
 
 echo "upstream bali_api { server bali-api-$NEW:8080; }" > nginx/dyn/active-upstream.conf
 if docker ps --format '{{.Names}}' | grep -qx bali-nginx-1; then
-  docker exec bali-nginx-1 nginx -s reload
+  # 설정 파일은 단일 파일 마운트라 새로 받은 파일이 컨테이너에 반영되지 않는다. 내용이 바뀌었으면 다시 만든다
+  if docker exec bali-nginx-1 cat /etc/nginx/conf.d/default.conf | cmp -s - nginx/default.conf; then
+    docker exec bali-nginx-1 nginx -s reload
+  else
+    docker compose --env-file .env up -d --force-recreate nginx
+  fi
 else
   docker compose --env-file .env up -d nginx
 fi
