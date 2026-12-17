@@ -38,35 +38,6 @@ resource "random_password" "app_db" {
   special = false
 }
 
-resource "aws_secretsmanager_secret" "app_db_password" {
-  name = "${var.project}/app-db-password"
-}
-
-resource "aws_secretsmanager_secret_version" "app_db_password" {
-  secret_id     = aws_secretsmanager_secret.app_db_password.id
-  secret_string = random_password.app_db.result
-}
-
-# nginx가 검증할 CloudFront 헤더 값. ALB 리스너 규칙과 같은 값(random_password.origin_verify)을 EC2가 읽도록 공유한다
-resource "aws_secretsmanager_secret" "origin_verify" {
-  name = "${var.project}/origin-verify"
-}
-
-resource "aws_secretsmanager_secret_version" "origin_verify" {
-  secret_id     = aws_secretsmanager_secret.origin_verify.id
-  secret_string = random_password.origin_verify.result
-}
-
-# 네이버 로그인 인가 코드 교환용 client id/secret. 값은 Terraform에 넣지 않고 사용자가 직접 설정한다(Apple 시크릿과 같은 방식).
-# 값이 비어 있으면 서버는 코드 로그인을 설정 오류로 거부하고, 구버전 앱의 access token 방식은 그대로 동작한다
-resource "aws_secretsmanager_secret" "naver_client_id" {
-  name = "${var.project}/naver-client-id"
-}
-
-resource "aws_secretsmanager_secret" "naver_client_secret" {
-  name = "${var.project}/naver-client-secret"
-}
-
 # DB 덤프 보관용 버킷 (일 단위 백업, 30일 후 삭제)
 resource "aws_s3_bucket" "db_backup" {
   bucket = "${var.project}-db-backup"
@@ -143,23 +114,6 @@ resource "aws_iam_role_policy" "app" {
     Version = "2012-10-17"
     Statement = [
       {
-        Effect = "Allow"
-        Action = ["secretsmanager:GetSecretValue"]
-        Resource = [
-          aws_secretsmanager_secret.jwt_secret.arn,
-          aws_secretsmanager_secret.google_client_id.arn,
-          aws_secretsmanager_secret.apple_bundle_id.arn,
-          aws_secretsmanager_secret.kakao_client_id.arn,
-          aws_secretsmanager_secret.apple_team_id.arn,
-          aws_secretsmanager_secret.apple_key_id.arn,
-          aws_secretsmanager_secret.apple_private_key.arn,
-          aws_secretsmanager_secret.app_db_password.arn,
-          aws_secretsmanager_secret.origin_verify.arn,
-          aws_secretsmanager_secret.naver_client_id.arn,
-          aws_secretsmanager_secret.naver_client_secret.arn,
-        ]
-      },
-      {
         # Parameter Store 값 읽기. aws/ssm 관리형 키는 SSM 경유 복호화를 허용하므로 kms 권한은 따로 필요 없다
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
@@ -231,7 +185,6 @@ resource "aws_eip" "app" {
   domain   = "vpc"
   tags     = { Name = "${var.project}-app-eip" }
 }
-
 
 # CloudFront origin-facing 접두사 목록. 서버 보안 그룹이 80 포트를 CloudFront에서만 받도록 쓴다
 data "aws_ec2_managed_prefix_list" "cloudfront" {
