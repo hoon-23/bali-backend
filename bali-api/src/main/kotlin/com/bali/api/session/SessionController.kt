@@ -126,6 +126,7 @@ class SessionController(
     fun patch(@PathVariable id: UUID, @RequestBody request: SessionPatchRequest): ResponseEntity<SessionResponse> {
         val session = findOwnedOrNull(id) ?: return ResponseEntity.notFound().build()
         val existingLogIds = session.logs.mapNotNull { it.id }.toSet()
+        requireStatusAndDateUnchangedIfCompleted(session, request)
 
         val newLogs = request.addItems.map { it.toSessionLog() }
         if (newLogs.isNotEmpty()) sessionRepository.addLogs(id, newLogs)
@@ -178,6 +179,7 @@ class SessionController(
         }
 
         val updated = sessionRepository.findById(id)!!
+        requireSameXpTierIfCompleted(session, updated)
         val xpGain = levelBeforeCompletion?.let { XpGain.between(it, currentLevel(), updated.xpTier()) }
         return ResponseEntity.ok(SessionResponse.from(updated, resolveTitle(updated), lastWeightsFor(listOf(updated)), xpGain))
     }
@@ -193,6 +195,7 @@ class SessionController(
 
     // 실제 수행값 기록 + 완료 체크. 종목 타입에 맞는 actual 필드 조합인지 검증 후 반영
     @Operation(summary = "세션 로그 실제 수행값 기록", description = "완료 체크와 함께 실제 수행값을 기록한다. 종목 타입에 맞는 actual 필드 조합인지 검증 후 반영")
+    @Transactional
     @PatchMapping("/{id}/logs/{logId}")
     fun patchLog(
         @PathVariable id: UUID,
@@ -218,6 +221,7 @@ class SessionController(
             actualDurationSeconds = request.actualDurationSeconds, actualPace = request.actualPace,
             setTimings = setTimings,
         )!!
+        requireSameXpTierIfCompleted(session, sessionRepository.findById(id)!!)
         return ResponseEntity.ok(SessionLogResponse.from(updated))
     }
 
@@ -228,6 +232,20 @@ class SessionController(
         findOwnedOrNull(id) ?: return ResponseEntity.notFound().build()
         sessionRepository.deleteById(id)
         return ResponseEntity.noContent().build()
+    }
+
+    // 완료한 세션의 상태를 되돌려 다시 완료하거나 날짜를 옮기면 XP(하루 한도, 연속 보너스)를 늘릴 수 있어 막는다
+    private fun requireStatusAndDateUnchangedIfCompleted(session: WorkoutSession, request: SessionPatchRequest) {
+        if (session.status != SessionStatus.COMPLETED) return
+        require((request.status ?: session.status) == session.status && (request.date ?: session.date) == session.date) {
+            "완료한 운동의 상태와 날짜는 바꿀 수 없어요"
+        }
+    }
+
+    // XP는 로그에서 매번 계산하므로, 완료한 세션은 인정 등급이 달라지는 수정을 거절한다 (예외로 트랜잭션 전체가 롤백된다)
+    private fun requireSameXpTierIfCompleted(before: WorkoutSession, after: WorkoutSession) {
+        if (before.status != SessionStatus.COMPLETED) return
+        require(before.xpTier() == after.xpTier()) { "완료한 운동은 경험치 인정 결과가 달라지는 수정을 할 수 없어요" }
     }
 
     // TemplateItemRequest를 즉흥 추가 SessionLog로 변환 (target null 허용, 본인이 볼 수 없는 종목이면 미존재로 취급)

@@ -248,11 +248,11 @@ class SessionControllerTest {
             .andExpect(jsonPath("$.actualSets").value(4))
             .andExpect(jsonPath("$.setTimings.length()").value(1))
 
-        // 세션이 COMPLETED가 된 뒤에도 같은 PATCH가 허용된다
+        // 세션이 COMPLETED가 된 뒤에는 인정 등급이 내려가는 해제를 거절한다
         mockMvc.perform(patch("/api/v1/sessions/$sessionId").header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).content("""{"status":"COMPLETED"}"""))
             .andExpect(status().isOk)
         mockMvc.perform(patch(url).header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).content("""{"completed":false}"""))
-            .andExpect(status().isOk).andExpect(jsonPath("$.completed").value(false))
+            .andExpect(status().isBadRequest)
     }
 
     // 부분 수행: 완료 체크 없이 기록만 남기고 COMPLETED로 종료하면 50 XP(partial=true), 연속 보너스 없음. 시작일(2026-10-03) 이전 날짜는 소급하지 않아 0 XP
@@ -342,7 +342,7 @@ class SessionControllerTest {
     }
 
     @Test
-    fun `ABANDONED 세션은 응답에 ABANDONED로 내려오고 PATCH로 COMPLETED나 SCHEDULED로 복구할 수 있다`() {
+    fun `ABANDONED 세션은 응답에 ABANDONED로 내려오고 PATCH로 COMPLETED로 복구할 수 있고, 완료한 뒤에는 되돌릴 수 없다`() {
         val (token, userId) = issueTokenForNewUser()
         val abandoned = workoutSessionRepository.save(
             WorkoutSession(id = null, userId = userId, date = LocalDate.of(2026, 9, 24), templateId = null, status = SessionStatus.ABANDONED, logs = emptyList())
@@ -354,12 +354,8 @@ class SessionControllerTest {
         mockMvc.perform(patch("/api/v1/sessions/${abandoned.id}").header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).content("""{"status":"COMPLETED"}"""))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.status").value("COMPLETED"))
-        mockMvc.perform(patch("/api/v1/sessions/${abandoned.id}").header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).content("""{"status":"ABANDONED"}"""))
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.status").value("ABANDONED"))
         mockMvc.perform(patch("/api/v1/sessions/${abandoned.id}").header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).content("""{"status":"SCHEDULED"}"""))
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.status").value("SCHEDULED"))
+            .andExpect(status().isBadRequest)
     }
 
     @Test
@@ -854,5 +850,118 @@ class SessionControllerTest {
         mockMvc.perform(get("/api/v1/sessions/$sessionId").header("Authorization", "Bearer $token"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.logs[0].lastWeight").value(org.hamcrest.Matchers.nullValue()))
+    }
+
+    // --- 완료 세션 수정 시 XP 어뷰징 방지 ---
+
+    private val tierMessage = "완료한 운동은 경험치 인정 결과가 달라지는 수정을 할 수 없어요"
+    private val lockedMessage = "완료한 운동의 상태와 날짜는 바꿀 수 없어요"
+
+    private fun patchSession(token: String, sessionId: String, body: String) = mockMvc.perform(
+        patch("/api/v1/sessions/$sessionId").header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON).content(body),
+    )
+
+    private fun patchLog(token: String, sessionId: String, logId: String, completed: Boolean, sets: Int, weight: Double = 60.0) = mockMvc.perform(
+        patch("/api/v1/sessions/$sessionId/logs/$logId").header("Authorization", "Bearer $token").contentType(MediaType.APPLICATION_JSON)
+            .content("""{"completed":$completed,"actualSets":$sets,"actualReps":10,"actualWeight":$weight,"actualDurationSeconds":null,"actualPace":null}"""),
+    )
+
+    // 2026-12-01 세션을 만들고, 주어진 기록(없으면 미기록)을 남긴 뒤 COMPLETED로 바꾼다
+    private fun completedSession(token: String, exerciseId: UUID, record: Pair<Boolean, Int>?): Pair<String, String> {
+        val (sessionId, logId) = createSessionWithLog(token, exerciseId)
+        patchSession(token, sessionId, """{"date":"2026-12-01"}""").andExpect(status().isOk)
+        record?.let { patchLog(token, sessionId, logId, it.first, it.second).andExpect(status().isOk) }
+        patchSession(token, sessionId, """{"status":"COMPLETED"}""").andExpect(status().isOk)
+        return sessionId to logId
+    }
+
+    @Test
+    fun `완료 세션에 기록을 채워 NONE에서 FULL로 올리면 400`() {
+        val (token, _) = issueTokenForNewUser()
+        val (sessionId, logId) = completedSession(token, savedStrengthExerciseId(), record = null)
+
+        patchLog(token, sessionId, logId, completed = true, sets = 3)
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error").value(tierMessage))
+    }
+
+    @Test
+    fun `완료 세션의 PARTIAL 기록을 완료 체크해 FULL로 올리면 400`() {
+        val (token, _) = issueTokenForNewUser()
+        val (sessionId, logId) = completedSession(token, savedStrengthExerciseId(), record = false to 2)
+
+        patchLog(token, sessionId, logId, completed = true, sets = 2).andExpect(status().isBadRequest)
+    }
+
+    @Test
+    fun `FULL 완료 세션은 무게와 세트 수정이 허용된다`() {
+        val (token, _) = issueTokenForNewUser()
+        val (sessionId, logId) = completedSession(token, savedStrengthExerciseId(), record = true to 3)
+
+        patchLog(token, sessionId, logId, completed = true, sets = 5, weight = 80.0).andExpect(status().isOk)
+    }
+
+    @Test
+    fun `FULL 완료 세션의 완료 체크를 풀거나 로그를 지워 등급이 내려가면 400`() {
+        val (token, _) = issueTokenForNewUser()
+        val (sessionId, logId) = completedSession(token, savedStrengthExerciseId(), record = true to 3)
+
+        patchSession(token, sessionId, """{"removeLogIds":["$logId"]}""")
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error").value(tierMessage))
+    }
+
+    @Test
+    fun `완료 세션에 target 종목을 추가하는 것은 허용된다`() {
+        val (token, _) = issueTokenForNewUser()
+        val exerciseId = savedStrengthExerciseId()
+        val (sessionId, _) = completedSession(token, exerciseId, record = true to 3)
+        val add = """{"addItems":[{"exerciseId":"$exerciseId","sortOrder":1,"targetSets":3,"targetReps":10,"targetWeight":60.0,"targetDurationSeconds":null,"targetPace":null}]}"""
+
+        patchSession(token, sessionId, add).andExpect(status().isOk)
+    }
+
+    @Test
+    fun `완료 세션의 상태를 되돌리면 400`() {
+        val (token, _) = issueTokenForNewUser()
+        val (sessionId, _) = completedSession(token, savedStrengthExerciseId(), record = true to 3)
+
+        patchSession(token, sessionId, """{"status":"IN_PROGRESS"}""")
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.error").value(lockedMessage))
+    }
+
+    @Test
+    fun `완료 세션의 날짜를 바꾸면 400이고 같은 값은 허용된다`() {
+        val (token, _) = issueTokenForNewUser()
+        val (sessionId, _) = completedSession(token, savedStrengthExerciseId(), record = true to 3)
+
+        patchSession(token, sessionId, """{"date":"2026-12-02"}""").andExpect(status().isBadRequest)
+        patchSession(token, sessionId, """{"date":"2026-12-01","status":"COMPLETED"}""").andExpect(status().isOk)
+    }
+
+    @Test
+    fun `거절된 로그 수정은 저장되지 않는다`() {
+        val (token, userId) = issueTokenForNewUser()
+        val exerciseId = savedStrengthExerciseId()
+        val (sessionId, logId) = completedSession(token, exerciseId, record = null)
+        // 요청 트랜잭션의 실제 롤백을 보려면 준비 데이터를 먼저 커밋해야 한다
+        TestTransaction.flagForCommit()
+        TestTransaction.end()
+
+        // 단언이 실패해도 커밋한 데이터가 로컬 DB에 남지 않도록 finally에서 정리한다
+        try {
+            patchLog(token, sessionId, logId, completed = true, sets = 3).andExpect(status().isBadRequest)
+            mockMvc.perform(get("/api/v1/sessions/$sessionId").header("Authorization", "Bearer $token"))
+                .andExpect(jsonPath("$.logs[0].completed").value(false))
+                .andExpect(jsonPath("$.logs[0].actualSets").isEmpty)
+        } finally {
+            TestTransaction.start()
+            workoutSessionRepository.deleteById(UUID.fromString(sessionId))
+            exerciseJpaRepository.deleteById(exerciseId)
+            userJpaRepository.deleteById(userId)
+            TestTransaction.flagForCommit()
+            TestTransaction.end()
+        }
     }
 }
